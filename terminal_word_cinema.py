@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Terminal Word Cinema — clear, colorful ANSI animation.
-Run in the VS Code Terminal: python terminal_word_cinema.py
-SPACE = pause/resume | Q = quit
+"""
+NOCTURNE — cinematic terminal art in true-colour ANSI.
+Run: python terminal_word_cinema.py
+SPACE: pause/resume    Q: quit
+Works best in Windows Terminal or the VS Code integrated terminal.
 """
 import math
 import os
+import random
 import shutil
 import sys
 import time
@@ -12,226 +15,262 @@ import time
 NAME = "SAID"
 LOVE_MESSAGE = "I LOVE YOU"
 YEAR = "2027"
-FPS = 30
-LANGUAGES = ["LOVE", "AMOR", "愛", "حب", "AMOUR", "사랑"]
+FPS = 24
+LANGUAGES = ["LOVE", "AMOR", "AMOUR", "愛", "حب", "사랑"]
 
-RESET = "\033[0m"
-HIDE = "\033[?25l"
-SHOW = "\033[?25h"
-CLEAR = "\033[2J\033[H"
-
-
-def rgb(r, g, b):
-    return f"\033[38;2;{r};{g};{b}m"
+BLACK = (5, 7, 15)
+WHITE = (238, 230, 239)
+MUTED = (122, 132, 158)
 
 
-def blank(width, height):
-    return [[(" ", RESET) for _ in range(width)] for _ in range(height)]
+def mix(a, b, t):
+    t = max(0.0, min(1.0, t))
+    return tuple(int(a[i] * (1 - t) + b[i] * t) for i in range(3))
 
 
-def put(buf, x, y, char, color):
-    if 0 <= y < len(buf) and 0 <= x < len(buf[0]):
-        buf[y][x] = (char, color)
+class Canvas:
+    def __init__(self, w, h):
+        self.w, self.h = w, h
+        self.p = [[BLACK for _ in range(w)] for _ in range(h)]
+
+    def dot(self, x, y, color):
+        x, y = int(x), int(y)
+        if 0 <= x < self.w and 0 <= y < self.h:
+            self.p[y][x] = color
+
+    def ellipse(self, cx, cy, rx, ry, color, angle=0.0):
+        ca, sa = math.cos(angle), math.sin(angle)
+        extent = int(max(rx, ry) + 2)
+        for yy in range(int(cy - extent), int(cy + extent + 1)):
+            for xx in range(int(cx - extent), int(cx + extent + 1)):
+                dx, dy = xx - cx, yy - cy
+                u = (dx * ca + dy * sa) / max(rx, 0.1)
+                v = (-dx * sa + dy * ca) / max(ry, 0.1)
+                if u*u + v*v <= 1:
+                    self.dot(xx, yy, color)
+
+    def line(self, x1, y1, x2, y2, color, width=1):
+        steps = max(1, int(math.hypot(x2-x1, y2-y1) * 1.5))
+        for i in range(steps + 1):
+            t = i / steps
+            x = x1 + (x2-x1)*t
+            y = y1 + (y2-y1)*t
+            for ox in range(-width, width+1):
+                for oy in range(-width, width+1):
+                    self.dot(round(x+ox), round(y+oy), color)
+
+    def polygon(self, points, color):
+        min_y = max(0, int(min(p[1] for p in points)))
+        max_y = min(self.h-1, int(max(p[1] for p in points)))
+        for y in range(min_y, max_y+1):
+            crossings = []
+            for i, (x1, y1) in enumerate(points):
+                x2, y2 = points[(i+1) % len(points)]
+                if (y1 <= y < y2) or (y2 <= y < y1):
+                    crossings.append(x1 + (y-y1)*(x2-x1)/(y2-y1))
+            crossings.sort()
+            for i in range(0, len(crossings)-1, 2):
+                for x in range(int(crossings[i]), int(crossings[i+1])+1):
+                    self.dot(x, y, color)
 
 
-def text(buf, x, y, value, color):
-    for i, char in enumerate(value):
-        put(buf, x + i, y, char, color)
+def background(c, tick):
+    rng = random.Random(19)
+    for _ in range(max(35, c.w // 2)):
+        x = rng.randrange(c.w)
+        y = rng.randrange(c.h)
+        if (int(tick * 2) + x * 3 + y) % 7 == 0:
+            col = (70, 78, 110)
+        else:
+            col = (25, 34, 58)
+        c.dot(x, y, col)
 
 
-def centered(buf, y, value, color):
-    text(buf, (len(buf[0]) - len(value)) // 2, y, value, color)
+def rose_scene(c, tick):
+    cx, cy = c.w // 2, int(c.h * 0.43)
+    green = (48, 125, 94)
+    # Curved stem and leaves.
+    c.line(cx, cy+9, cx+2, c.h-4, green, 1)
+    c.ellipse(cx-8, cy+19, 8, 3, (30, 104, 76), -0.35)
+    c.ellipse(cx+8, cy+25, 9, 3, (36, 120, 82), 0.35)
+
+    # Layered, overlapping petals with restrained burgundy-to-rose gradients.
+    petals = 11
+    for layer, (rx, ry, spread) in enumerate([(13, 7, 0.55), (10, 6, 0.39), (7, 5, 0.24)]):
+        for i in range(petals):
+            a = i * math.tau / petals + layer * 0.23 + math.sin(tick * 0.45) * 0.025
+            px = cx + math.cos(a) * (5 + layer * 1.5)
+            py = cy + math.sin(a) * (3 + layer)
+            base = mix((83, 13, 43), (239, 70, 117), 0.35 + 0.55 * ((i % 4) / 3))
+            c.ellipse(px, py, rx, ry, base, a + math.pi/2)
+    c.ellipse(cx, cy, 4, 3, (255, 158, 176))
+    c.ellipse(cx, cy, 2, 2, (112, 20, 55))
+
+    # Fine gold dust around the bloom.
+    for i in range(26):
+        a = i * 2.399 + tick * 0.12
+        r = 19 + (i % 4) * 2
+        x = cx + math.cos(a) * r
+        y = cy + math.sin(a) * r * 0.55
+        c.dot(x, y, (185, 137, 106))
 
 
-def draw_rose(buf, cx, cy, tick):
-    pink = rgb(255, 65, 145)
-    pale = rgb(255, 165, 205)
-    deep = rgb(190, 25, 95)
-    green = rgb(65, 220, 135)
-
-    # Filled, layered flower head; the mask stays fixed so it does not flicker.
-    for dy in range(-9, 10):
-        for dx in range(-19, 20):
-            nx, ny = dx / 19.0, dy / 9.0
-            radius = math.hypot(nx, ny)
-            angle = math.atan2(ny, nx)
-            edge = 0.78 + 0.13 * math.cos(5 * angle)
-            if radius <= edge:
-                shade = (int((angle + math.pi) * 3) + int(radius * 10)) % 5
-                color = pale if shade == 0 else (deep if shade == 1 else pink)
-                char = "@" if radius < 0.19 else ("*" if shade == 0 else "o")
-                put(buf, cx + dx, cy + dy, char, color)
-
-    # Stem and two leaves.
-    for k in range(1, 10):
-        put(buf, cx + k // 5, cy + 9 + k, "|", green)
-    for k in range(3, 8):
-        put(buf, cx - k, cy + 12 + k // 2, "/", green)
-        put(buf, cx + k, cy + 13 + k // 2, "\\", green)
-
-    # A few floating word-petals around the flower.
-    gold = rgb(255, 205, 125)
-    for i, word in enumerate(LANGUAGES[:5]):
-        angle = tick * 0.25 + i * (2 * math.pi / 5)
-        x = cx + int(math.cos(angle) * 25)
-        y = cy + int(math.sin(angle) * 10)
-        text(buf, x - len(word) // 2, y, word, gold)
-
-
-def draw_heart(buf, cx, cy, tick):
-    red = rgb(255, 55, 105)
-    light = rgb(255, 155, 185)
-    for dy in range(-10, 11):
-        for dx in range(-20, 21):
-            x, y = dx / 17.0, -dy / 9.0
+def heart_scene(c, tick):
+    cx, cy = c.w // 2, int(c.h * 0.43)
+    scale = min(c.w / 54, c.h / 29) * (1 + 0.025 * math.sin(tick * 2.0))
+    for yy in range(-18, 19):
+        for xx in range(-22, 23):
+            x, y = xx / 18, -yy / 16
             if (x*x + y*y - 1)**3 - x*x*y**3 <= 0:
-                color = light if (dx + dy + int(tick * 4)) % 9 == 0 else red
-                put(buf, cx + dx, cy + dy, "♥", color)
+                glow = max(0, 1 - math.hypot(xx/23, yy/19))
+                color = mix((95, 12, 44), (245, 62, 111), glow)
+                c.ellipse(cx + xx*scale/1.8, cy + yy*scale/1.8, 1.2, 1.2, color)
+    # Fine orbiting sparks.
+    for i in range(18):
+        a = i * math.tau / 18 + tick * 0.22
+        r = 27 + 2 * math.sin(tick + i)
+        c.dot(cx + math.cos(a)*r, cy + math.sin(a)*r*0.6, (207, 146, 160))
 
 
-def draw_couple(buf, cx, cy):
-    blue = rgb(75, 195, 255)
-    rose = rgb(255, 115, 175)
-    white = rgb(255, 225, 240)
-
-    # Two round heads tilted toward one another.
-    for center_x, color, lean in [(cx - 8, blue, 2), (cx + 8, rose, -2)]:
-        for dy in range(-4, 5):
-            for dx in range(-4, 5):
-                if dx*dx + dy*dy <= 16:
-                    put(buf, center_x + dx + (lean if dy > 1 else 0), cy - 10 + dy, "O", color)
-
-    # Shoulders, bodies, arms, and legs are drawn symmetrically.
-    for dy in range(0, 11):
-        half = 5 if dy < 3 else (4 if dy < 7 else 3)
-        for dx in range(-half, half + 1):
-            put(buf, cx - 8 + dx, cy - 5 + dy, "#", blue)
-            put(buf, cx + 8 + dx, cy - 5 + dy, "#", rose)
-
-    # Arms reaching toward the center.
-    for k in range(6):
-        put(buf, cx - 3 + k, cy - 3 + k // 2, "/", blue)
-        put(buf, cx + 3 - k, cy - 3 + k // 2, "\\", rose)
-
-    for k in range(7):
-        put(buf, cx - 9, cy + 5 + k, "|", blue)
-        put(buf, cx - 6, cy + 5 + k, "|", blue)
-        put(buf, cx + 6, cy + 5 + k, "|", rose)
-        put(buf, cx + 9, cy + 5 + k, "|", rose)
-
-    put(buf, cx, cy - 7, "♥", white)
+def couple_scene(c, tick):
+    cx, cy = c.w // 2, int(c.h * 0.48)
+    blue = (58, 144, 194)
+    rose = (185, 83, 119)
+    # Two elegant, abstract profiles facing inward.
+    c.ellipse(cx-10, cy-13, 5, 7, (20, 36, 58), -0.12)
+    c.ellipse(cx+10, cy-13, 5, 7, (59, 28, 49), 0.12)
+    c.ellipse(cx-10, cy-13, 3, 5, blue, -0.12)
+    c.ellipse(cx+10, cy-13, 3, 5, rose, 0.12)
+    # Neck and shoulders.
+    c.polygon([(cx-13,cy-5),(cx-7,cy-4),(cx-6,cy+2),(cx-1,cy+7),
+               (cx-3,cy+17),(cx-23,cy+17),(cx-21,cy+7)], (18, 55, 83))
+    c.polygon([(cx+13,cy-5),(cx+7,cy-4),(cx+6,cy+2),(cx+1,cy+7),
+               (cx+3,cy+17),(cx+23,cy+17),(cx+21,cy+7)], (83, 36, 57))
+    # A soft halo between them.
+    for r in range(8, 1, -2):
+        c.ellipse(cx, cy-7, r, r, (105, 61, 91))
+    c.ellipse(cx, cy-7, 2, 2, (255, 201, 177))
 
 
-def draw_fireworks(buf, tick, width, height):
-    palette = [
-        rgb(255, 210, 75), rgb(80, 220, 255),
-        rgb(255, 105, 185), rgb(175, 130, 255)
-    ]
-    for burst in range(4):
-        phase = (tick * 0.85 + burst * 1.25) % 4.0
-        radius = 2 + phase * 3.0
-        cx = int(width * (0.16 + burst * 0.22))
-        cy = int(height * (0.20 + (burst % 2) * 0.17))
-        for ray in range(16):
-            angle = ray * math.tau / 16
-            x = int(cx + math.cos(angle) * radius)
-            y = int(cy + math.sin(angle) * radius * 0.55)
-            put(buf, x, y, "+" if ray % 2 == 0 else "*", palette[burst])
+def fireworks_scene(c, tick):
+    palette = [(244, 190, 104), (90, 183, 220), (219, 112, 153), (159, 139, 225)]
+    centers = [(c.w*.20,c.h*.28),(c.w*.78,c.h*.24),(c.w*.49,c.h*.18),(c.w*.32,c.h*.48)]
+    for n, (cx, cy) in enumerate(centers):
+        phase = (tick * 0.75 + n * 1.3) % 3.6
+        radius = 3 + phase * 5
+        color = palette[n]
+        for ray in range(32):
+            a = ray * math.tau / 32
+            length = radius * (0.72 if ray % 2 else 1.0)
+            x2 = cx + math.cos(a) * length
+            y2 = cy + math.sin(a) * length * 0.58
+            c.line(cx, cy, x2, y2, mix(color, BLACK, phase/5), 0)
+            c.dot(x2, y2, (255, 225, 180))
 
 
-def render(buf, previous):
-    out = []
-    for y, row in enumerate(buf):
-        for x, cell in enumerate(row):
-            if previous is None or previous[y][x] != cell:
-                char, color = cell
-                out.append(f"\033[{y+1};{x+1}H{color}{char}{RESET}")
+def ansi_rgb(color, foreground=True):
+    mode = 38 if foreground else 48
+    return f"\033[{mode};2;{color[0]};{color[1]};{color[2]}m"
+
+
+def render(c, header, subtitle, footer):
+    out = ["\033[H"]
+    for y in range(0, c.h, 2):
+        parts = []
+        for x in range(c.w):
+            top = c.p[y][x]
+            bottom = c.p[y+1][x] if y+1 < c.h else BLACK
+            parts.append(ansi_rgb(top, True) + ansi_rgb(bottom, False) + "▀")
+        out.append("".join(parts) + "\033[0m\n")
+
+    width = c.w
+    def centered_line(value, color):
+        pad = max(0, (width - len(value)) // 2)
+        return " " * pad + ansi_rgb(color) + value + "\033[0m\n"
+
+    out.append(centered_line(header, (174, 191, 220)))
+    out.append(centered_line(subtitle, WHITE))
+    out.append(centered_line(footer, MUTED))
     sys.stdout.write("".join(out))
     sys.stdout.flush()
-    return buf
 
 
-def read_key():
+def get_key():
     if os.name == "nt":
         import msvcrt
         return msvcrt.getwch() if msvcrt.kbhit() else None
-
     import select
     return sys.stdin.read(1) if select.select([sys.stdin], [], [], 0)[0] else None
 
 
 def main():
     if os.name == "nt":
-        os.system("")  # Enable ANSI/VT sequences in modern Windows consoles.
-
-    old_terminal = None
-    tty_fd = None
+        os.system("")
+    old_tty = None
+    fd = None
     try:
         if os.name != "nt":
-            import termios
-            import tty
-            tty_fd = sys.stdin.fileno()
-            old_terminal = termios.tcgetattr(tty_fd)
-            tty.setcbreak(tty_fd)
+            import termios, tty
+            fd = sys.stdin.fileno()
+            old_tty = termios.tcgetattr(fd)
+            tty.setcbreak(fd)
 
-        sys.stdout.write(HIDE + CLEAR)
+        sys.stdout.write("\033[?25l\033[2J\033[H")
         start = time.time()
         paused = False
-        paused_time = 0.0
-        previous = None
+        pause_time = 0.0
 
         while True:
             frame_start = time.time()
-            width, height = shutil.get_terminal_size((100, 36))
-            width = max(70, min(width, 150))
-            height = max(28, min(height, 52))
-            buf = blank(width, height)
-            tick = paused_time if paused else time.time() - start
+            cols, rows = shutil.get_terminal_size((100, 38))
+            cols = max(72, min(cols, 150))
+            rows = max(30, min(rows, 54))
+            c = Canvas(cols, (rows - 7) * 2)
+            tick = pause_time if paused else time.time() - start
+            background(c, tick)
             scene = int(tick // 8) % 4
 
             if scene == 0:
-                draw_rose(buf, width // 2, height // 2 - 5, tick)
-                centered(buf, height - 5, f"{NAME}  |  {LOVE_MESSAGE}", rgb(255, 180, 215))
-                centered(buf, height - 4, "A FLOWER MADE OF WORDS", rgb(220, 150, 190))
+                rose_scene(c, tick)
+                subtitle = f"{NAME}   /   {LOVE_MESSAGE}"
+                footer = "A SINGLE FLOWER. A THOUSAND WORDS."
             elif scene == 1:
-                draw_heart(buf, width // 2, height // 2 - 2, tick)
-                centered(buf, height - 5, "LOVE IS WRITTEN IN EVERY LANGUAGE", rgb(255, 155, 195))
-                centered(buf, height - 4, "AMOR  •  AMOUR  •  حب  •  愛", rgb(230, 190, 215))
+                heart_scene(c, tick)
+                subtitle = "LOVE, WITHOUT TRANSLATION"
+                footer = "AMOR   •   AMOUR   •   愛   •   حب   •   사랑"
             elif scene == 2:
-                draw_couple(buf, width // 2, height // 2 - 1)
-                centered(buf, height - 5, "TWO SOULS  |  ONE STORY", rgb(225, 225, 255))
-                centered(buf, height - 4, NAME, rgb(150, 210, 255))
+                couple_scene(c, tick)
+                subtitle = "TWO WORLDS, ONE ORBIT"
+                footer = NAME
             else:
-                draw_fireworks(buf, tick, width, height)
-                centered(buf, height // 2, YEAR, rgb(255, 220, 90))
-                centered(buf, height // 2 + 3, "A NEW YEAR, A NEW CHAPTER,", rgb(255, 170, 205))
-                centered(buf, height // 2 + 5, "A LOVE WITHOUT END", rgb(255, 170, 205))
+                fireworks_scene(c, tick)
+                subtitle = f"{YEAR}  —  A NEW CHAPTER"
+                footer = "A LOVE WITHOUT END"
 
-            centered(buf, 1, "✦  TERMINAL WORD CINEMA  ✦", rgb(130, 220, 255))
-            centered(buf, height - 2, "SPACE: pause/resume     Q: quit", rgb(155, 165, 185))
-            previous = render(buf, previous)
+            render(c, "N O C T U R N E   /   TERMINAL CINEMA", subtitle,
+                   footer + "     |     SPACE: PAUSE     Q: QUIT")
 
-            key = read_key()
+            key = get_key()
             if key:
                 if key.lower() == "q":
                     break
                 if key == " ":
                     if not paused:
-                        paused_time = time.time() - start
+                        pause_time = time.time() - start
                         paused = True
                     else:
-                        start = time.time() - paused_time
+                        start = time.time() - pause_time
                         paused = False
 
-            time.sleep(max(0, 1.0 / FPS - (time.time() - frame_start)))
+            time.sleep(max(0, 1/FPS - (time.time() - frame_start)))
 
     except KeyboardInterrupt:
         pass
     finally:
-        if old_terminal is not None:
+        if old_tty is not None:
             import termios
-            termios.tcsetattr(tty_fd, termios.TCSADRAIN, old_terminal)
-        sys.stdout.write(SHOW + RESET + "\033[H\n")
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_tty)
+        sys.stdout.write("\033[0m\033[?25h\033[H\n")
         sys.stdout.flush()
 
 
